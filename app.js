@@ -116,6 +116,139 @@ async function readXlsx(buffer) {
   return parseSheet(await entryText(entries[sheetName]), shared);
 }
 
+
+/* ---------- Penulis .xlsx tanpa pustaka luar ---------- */
+const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+function xmlEscape(v) {
+  return String(v ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+}
+function colName(index) {
+  let n = index + 1;
+  let name = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    name = String.fromCharCode(65 + rem) + name;
+    n = Math.floor((n - 1) / 26);
+  }
+  return name;
+}
+function sheetXML(rows) {
+  const colCount = Math.max(1, ...rows.map(r => r.length));
+  const widths = Array.from({ length: colCount }, (_, c) => {
+    const longest = Math.max(...rows.map(r => String(r[c] ?? "").length), 10);
+    return Math.min(42, Math.max(12, longest + 2));
+  });
+  const cols = widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("");
+  const body = rows.map((row, r) => {
+    const cells = row.map((value, c) => {
+      if (value == null || value === "") return "";
+      const ref = colName(c) + (r + 1);
+      const style = r === 0 ? ' s="1"' : "";
+      if (typeof value === "number" && Number.isFinite(value)) {
+        return `<c r="${ref}"${style}><v>${value}</v></c>`;
+      }
+      if (typeof value === "boolean") {
+        return `<c r="${ref}" t="b"${style}><v>${value ? 1 : 0}</v></c>`;
+      }
+      return `<c r="${ref}" t="inlineStr"${style}><is><t xml:space="preserve">${xmlEscape(value)}</t></is></c>`;
+    }).join("");
+    return `<row r="${r + 1}">${cells}</row>`;
+  }).join("");
+  const lastRef = colName(colCount - 1) + Math.max(1, rows.length);
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>
+<sheetFormatPr defaultRowHeight="15"/>
+<cols>${cols}</cols>
+<sheetData>${body}</sheetData>
+<autoFilter ref="A1:${lastRef}"/>
+</worksheet>`;
+}
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+function crc32(bytes) {
+  let crc = 0xFFFFFFFF;
+  for (const byte of bytes) crc = CRC_TABLE[(crc ^ byte) & 0xFF] ^ (crc >>> 8);
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+function zipStore(entries) {
+  const encoder = new TextEncoder();
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, text] of entries) {
+    const nameBytes = encoder.encode(name);
+    const data = encoder.encode(text);
+    const crc = crc32(data);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint16(6, 0x0800, true);
+    local.setUint16(8, 0, true);
+    local.setUint16(10, 0, true);
+    local.setUint16(12, 0x21, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, data.length, true);
+    local.setUint32(22, data.length, true);
+    local.setUint16(26, nameBytes.length, true);
+    local.setUint16(28, 0, true);
+    chunks.push(new Uint8Array(local.buffer), nameBytes, data);
+
+    const header = new DataView(new ArrayBuffer(46));
+    header.setUint32(0, 0x02014b50, true);
+    header.setUint16(4, 20, true);
+    header.setUint16(6, 20, true);
+    header.setUint16(8, 0x0800, true);
+    header.setUint16(10, 0, true);
+    header.setUint16(12, 0, true);
+    header.setUint16(14, 0x21, true);
+    header.setUint32(16, crc, true);
+    header.setUint32(20, data.length, true);
+    header.setUint32(24, data.length, true);
+    header.setUint16(28, nameBytes.length, true);
+    header.setUint32(42, offset, true);
+    central.push(new Uint8Array(header.buffer), nameBytes);
+    offset += 30 + nameBytes.length + data.length;
+  }
+  const centralSize = central.reduce((sum, chunk) => sum + chunk.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, entries.length, true);
+  end.setUint16(10, entries.length, true);
+  end.setUint32(12, centralSize, true);
+  end.setUint32(16, offset, true);
+  const all = [...chunks, ...central, new Uint8Array(end.buffer)];
+  const out = new Uint8Array(all.reduce((sum, chunk) => sum + chunk.length, 0));
+  let pos = 0;
+  for (const chunk of all) { out.set(chunk, pos); pos += chunk.length; }
+  return out;
+}
+function createXlsxBytes(rows, sheetName) {
+  const safeSheet = String(sheetName || "Data").replace(/[\\/?*\[\]:]/g, " ").slice(0, 31) || "Data";
+  return zipStore([
+    ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
+    ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${xmlEscape(safeSheet)}" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ["xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+    ["xl/styles.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B6E4F"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`],
+    ["xl/worksheets/sheet1.xml", sheetXML(rows)],
+  ]);
+}
+
 /* ---------- Normalisasi baris ---------- */
 const DATE_COLS = /tanggal|date/i;
 function excelSerialToISO(v) {
@@ -338,7 +471,7 @@ const MONTH_NAMES = ["Januari","Februari","Maret","April","Mei","Juni","Juli","A
 const monthLabel = m => { const [y, mo] = m.split("-"); return MONTH_NAMES[parseInt(mo, 10) - 1] + " " + y; };
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { readXlsx, rowsToObjects, detectType, flagSales, flagProcurement, FLAG_LABELS };
+  module.exports = { readXlsx, rowsToObjects, detectType, flagSales, flagProcurement, FLAG_LABELS, createXlsxBytes, XLSX_MIME };
 }
 if (typeof document !== "undefined") initApp();
 
@@ -749,20 +882,22 @@ $("seedBtn").addEventListener("click", () => {
   saveKertas();
 });
 
-/* ---------- Unduh CSV ---------- */
+/* ---------- Unduh Excel ---------- */
 let pendingExport = null;
 function isIOSDevice() {
   return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 }
-function showExportPanel(filename, csv, blob) {
+function rowsToTSV(rows) {
+  return rows.map(row => row.map(v => String(v ?? "").replace(/\t/g, " ").replace(/\r?\n/g, " ")).join("\t")).join("\n");
+}
+function showExportPanel(filename, rows, blob) {
   if (pendingExport && pendingExport.url) URL.revokeObjectURL(pendingExport.url);
-  const viewBlob = new Blob([csv], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(viewBlob);
-  const file = typeof File !== "undefined" ? new File([blob], filename, { type: "text/csv" }) : null;
-  pendingExport = { filename, csv, blob, file, url };
+  const url = URL.createObjectURL(blob);
+  const file = typeof File !== "undefined" ? new File([blob], filename, { type: XLSX_MIME }) : null;
+  pendingExport = { filename, rows, blob, file, url };
   $("exportFilename").textContent = filename;
-  $("exportPreview").value = csv.replace(/^\ufeff/, "");
+  $("exportPreview").value = rowsToTSV(rows);
   $("exportStatus").textContent = "";
   const link = $("exportOpenLink");
   link.href = url;
@@ -778,45 +913,41 @@ $("exportShareBtn").addEventListener("click", async () => {
   const status = $("exportStatus");
   const file = pendingExport.file;
   if (!file || !navigator.share || !navigator.canShare || !navigator.canShare({ files: [file] })) {
-    status.textContent = "Menu simpan/bagikan file tidak tersedia di browser ini. Pakai Buka CSV, lalu tombol bagikan Safari dan Simpan ke File, atau Salin Isi CSV.";
+    status.textContent = "Menu simpan/bagikan file tidak tersedia di browser ini. Pakai Buka Excel, lalu tombol bagikan Safari dan Simpan ke File, atau Salin Isi Tabel.";
     return;
   }
   try {
     await navigator.share({ files: [file] });
-    status.textContent = "Menu simpan/bagikan sudah dibuka. Pilih Simpan ke File untuk menyimpan CSV.";
+    status.textContent = "Menu simpan/bagikan sudah dibuka. Pilih Simpan ke File untuk menyimpan file Excel.";
   } catch (err) {
     if (err && err.name === "AbortError") {
-      status.textContent = "Penyimpanan dibatalkan. File masih bisa dibuka atau disalin dari panel ini.";
+      status.textContent = "Penyimpanan dibatalkan. File masih bisa dibuka atau isinya disalin dari panel ini.";
     } else {
-      status.textContent = "Menu simpan/bagikan gagal dibuka. Pakai Buka CSV, lalu tombol bagikan Safari dan Simpan ke File, atau Salin Isi CSV.";
+      status.textContent = "Menu simpan/bagikan gagal dibuka. Pakai Buka Excel, lalu tombol bagikan Safari dan Simpan ke File, atau Salin Isi Tabel.";
     }
   }
 });
 $("exportCopyBtn").addEventListener("click", async () => {
   if (!pendingExport) return;
   const status = $("exportStatus");
-  const text = pendingExport.csv.replace(/^\ufeff/, "");
+  const text = rowsToTSV(pendingExport.rows);
   try {
     await navigator.clipboard.writeText(text);
-    status.textContent = "Isi CSV sudah disalin. Tempel ke aplikasi catatan, email, atau spreadsheet.";
+    status.textContent = "Isi tabel sudah disalin. Tempel ke Excel, Numbers, atau Google Sheets.";
   } catch (err) {
     const area = $("exportPreview");
     area.focus();
     area.select();
     const copied = document.execCommand && document.execCommand("copy");
     status.textContent = copied
-      ? "Isi CSV sudah disalin. Tempel ke aplikasi catatan, email, atau spreadsheet."
-      : "Isi CSV sudah dipilih. Tekan lama lalu pilih Salin.";
+      ? "Isi tabel sudah disalin. Tempel ke Excel, Numbers, atau Google Sheets."
+      : "Isi tabel sudah dipilih. Tekan lama lalu pilih Salin.";
   }
 });
-function downloadCSV(filename, rows) {
-  const csv = "\ufeff" + rows.map(r => r.map(v => {
-    const s = v == null ? "" : String(v);
-    return /[";\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-  }).join(";")).join("\r\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+function downloadExcel(filename, rows, sheetName) {
+  const blob = new Blob([createXlsxBytes(rows, sheetName)], { type: XLSX_MIME });
   if (isIOSDevice()) {
-    showExportPanel(filename, csv, blob);
+    showExportPanel(filename, rows, blob);
     return;
   }
   const a = document.createElement("a");
@@ -845,7 +976,7 @@ $("exportBtn").addEventListener("click", () => {
       r["Harga Include ppn"] ?? "", r["Nominal Realisasi Incl ppn"] ?? ""]);
   }
   if (rows.length === 1) { notice("Belum ada temuan berpenanda untuk diunduh. Impor file dulu.", true); return; }
-  downloadCSV("kertas-kerja-temuan-audit-bulog.csv", rows);
+  downloadExcel("kertas-kerja-temuan-audit-bulog.xlsx", rows, "Temuan Audit");
   if (!isIOSDevice()) notice(`Kertas kerja temuan diunduh: ${rows.length - 1} baris berpenanda.`);
 });
 $("exportKertasBtn").addEventListener("click", () => {
@@ -855,7 +986,7 @@ $("exportKertasBtn").addEventListener("click", () => {
     rows.push([r.item, r.kategori, r.satuan, r.catatanNilai, r.hasil,
       (Number(r.hasil) || 0) - (Number(r.catatanNilai) || 0), r.status, r.lokasi, r.dokumen, r.catatan]);
   }
-  downloadCSV("kertas-kerja-audit-bulog.csv", rows);
+  downloadExcel("kertas-kerja-audit-bulog.xlsx", rows, "Kertas Kerja");
 });
 
 /* ---------- Mulai ---------- */

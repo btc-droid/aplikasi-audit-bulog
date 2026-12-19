@@ -20,7 +20,7 @@
     <label class="btn primary filepick">⬆ Impor Excel
       <input class="fileInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/octet-stream" multiple>
     </label>
-    <button class="btn" id="exportBtn" type="button">⬇ Unduh Temuan CSV</button>
+    <button class="btn" id="exportBtn" type="button">⬇ Unduh Temuan Excel</button>
     <button class="btn danger-ghost" id="clearBtn" type="button">Hapus Data</button>
   </div>
 </header>
@@ -76,7 +76,7 @@
     <div class="toolbar">
       <button class="btn primary" id="addRowBtn" type="button">+ Tambah Baris</button>
       <button class="btn" id="seedBtn" type="button">Muat Contoh Bulog</button>
-      <button class="btn" id="exportKertasBtn" type="button">⬇ Unduh Kertas Kerja CSV</button>
+      <button class="btn" id="exportKertasBtn" type="button">⬇ Unduh Kertas Kerja Excel</button>
       <span class="hint" id="kertasSummary"></span>
     </div>
     <div class="tablewrap"><table id="tableKertas"></table></div>
@@ -111,16 +111,16 @@
 <div id="exportOverlay" class="overlay" hidden>
   <div class="drawer export-drawer" role="dialog" aria-modal="true" aria-labelledby="exportTitle">
     <button class="close" id="exportClose" type="button" aria-label="Tutup">✕</button>
-    <h2 id="exportTitle">Simpan File CSV</h2>
-    <p class="hint">Di iPhone, unduhan CSV dari browser sering gagal. Pakai tombol simpan/bagikan, lalu pilih <strong>Simpan ke File</strong>. Kalau menu itu tidak muncul, buka CSV atau salin isinya.</p>
+    <h2 id="exportTitle">Simpan File Excel</h2>
+    <p class="hint">Di iPhone, unduhan file dari browser sering gagal. Pakai tombol simpan/bagikan, lalu pilih <strong>Simpan ke File</strong>. Kalau menu itu tidak muncul, buka file Excel atau salin isinya sebagai tabel.</p>
     <p><strong id="exportFilename"></strong></p>
     <div class="export-actions">
-      <button class="btn primary" id="exportShareBtn" type="button">Simpan / Bagikan CSV</button>
-      <a class="btn" id="exportOpenLink" href="#" target="_blank" rel="noopener">Buka CSV</a>
-      <button class="btn" id="exportCopyBtn" type="button">Salin Isi CSV</button>
+      <button class="btn primary" id="exportShareBtn" type="button">Simpan / Bagikan Excel</button>
+      <a class="btn" id="exportOpenLink" href="#" target="_blank" rel="noopener">Buka Excel</a>
+      <button class="btn" id="exportCopyBtn" type="button">Salin Isi Tabel</button>
     </div>
     <p class="hint" id="exportStatus"></p>
-    <label class="export-preview-label">Isi CSV
+    <label class="export-preview-label">Isi Tabel
       <textarea id="exportPreview" rows="10" readonly></textarea>
     </label>
   </div>
