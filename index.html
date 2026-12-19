@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aplikasi Audit Bulog</title>
+<meta name="description" content="Audit penjualan dan pengadaan Bulog dari file ekspor Excel. Data diproses dan disimpan hanya di browser Anda.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo" aria-hidden="true">AB</div>
+    <div>
+      <h1>Aplikasi Audit Bulog</h1>
+      <p>Penjualan &amp; pengadaan dari file ekspor Excel — data hanya di browser ini</p>
+    </div>
+  </div>
+  <div class="actions">
+    <label class="btn primary" for="fileInput">⬆ Impor Excel</label>
+    <input id="fileInput" type="file" accept=".xlsx" multiple hidden>
+    <button class="btn" id="exportBtn" type="button">⬇ Unduh Temuan CSV</button>
+    <button class="btn danger-ghost" id="clearBtn" type="button">Hapus Data</button>
+  </div>
+</header>
+
+<div id="notice" class="notice" hidden></div>
+
+<nav class="tabs" role="tablist">
+  <button class="tab active" data-tab="ringkasan" role="tab">Ringkasan</button>
+  <button class="tab" data-tab="penjualan" role="tab">Penjualan <span class="badge" id="badgePenjualan"></span></button>
+  <button class="tab" data-tab="pengadaan" role="tab">Pengadaan <span class="badge" id="badgePengadaan"></span></button>
+  <button class="tab" data-tab="kertas" role="tab">Kertas Kerja</button>
+</nav>
+
+<main>
+  <section id="tab-ringkasan" class="panel active">
+    <div id="emptyState" class="empty">
+      <h2>Belum ada data</h2>
+      <p>Impor file ekspor <strong>PENJUALAN.xlsx</strong> dan/atau <strong>PENGADAAN.xlsx</strong> dari sistem.
+      Jenis file dikenali otomatis dari judul kolomnya. File tidak diunggah ke mana pun —
+      dibaca, diperiksa, dan disimpan hanya di browser komputer ini.</p>
+      <label class="btn primary big" for="fileInput">⬆ Impor File Excel</label>
+    </div>
+    <div id="summaryContent" hidden>
+      <div class="cards" id="summaryCards"></div>
+      <div class="grid2">
+        <div class="box"><h3>Penanda Anomali Penjualan</h3><div id="flagSales"></div></div>
+        <div class="box"><h3>Penanda Anomali Pengadaan</h3><div id="flagProc"></div></div>
+      </div>
+      <div class="grid2">
+        <div class="box"><h3>Penjualan per Gudang</h3><div id="perGudang"></div></div>
+        <div class="box"><h3>Pengadaan per Komoditi</h3><div id="perKomoditi"></div></div>
+      </div>
+      <p class="hint">Klik baris penanda untuk melihat baris datanya. Nomor jurnal yang belum terisi dihitung terpisah
+      dan tidak masuk hitungan baris berpenanda.</p>
+    </div>
+  </section>
+
+  <section id="tab-penjualan" class="panel">
+    <div class="filters" id="filtersPenjualan"></div>
+    <div class="tablewrap"><table id="tablePenjualan"></table></div>
+    <div class="pager" id="pagerPenjualan"></div>
+  </section>
+
+  <section id="tab-pengadaan" class="panel">
+    <div class="filters" id="filtersPengadaan"></div>
+    <div class="tablewrap"><table id="tablePengadaan"></table></div>
+    <div class="pager" id="pagerPengadaan"></div>
+  </section>
+
+  <section id="tab-kertas" class="panel">
+    <div class="toolbar">
+      <button class="btn primary" id="addRowBtn" type="button">+ Tambah Baris</button>
+      <button class="btn" id="seedBtn" type="button">Muat Contoh Bulog</button>
+      <button class="btn" id="exportKertasBtn" type="button">⬇ Unduh Kertas Kerja CSV</button>
+      <span class="hint" id="kertasSummary"></span>
+    </div>
+    <div class="tablewrap"><table id="tableKertas"></table></div>
+    <p class="hint">Klik sel untuk mengubah. Selisih terhitung otomatis (hasil pemeriksaan − menurut catatan).
+    Isi tersimpan di browser ini.</p>
+  </section>
+</main>
+
+<div id="detailOverlay" class="overlay" hidden>
+  <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+    <button class="close" id="detailClose" type="button" aria-label="Tutup">✕</button>
+    <h2 id="detailTitle">Rincian Baris</h2>
+    <div id="detailFlags"></div>
+    <dl id="detailFields"></dl>
+    <div class="review">
+      <label>Status review
+        <select id="reviewStatus">
+          <option value="">Belum direview</option>
+          <option value="Sesuai">Sesuai</option>
+          <option value="Perlu tindak lanjut">Perlu tindak lanjut</option>
+        </select>
+      </label>
+      <label>Catatan auditor
+        <textarea id="reviewNote" rows="3" placeholder="Tulis catatan pemeriksaan…"></textarea>
+      </label>
+      <button class="btn primary" id="reviewSave" type="button">Simpan Review</button>
+      <span class="hint" id="reviewSaved"></span>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <p>Aplikasi Audit Bulog — berjalan penuh di browser. Data impor, review, dan kertas kerja tersimpan
+  di penyimpanan lokal browser ini dan tidak dikirim ke server mana pun.</p>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
