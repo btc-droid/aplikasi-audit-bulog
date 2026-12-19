@@ -750,20 +750,74 @@ $("seedBtn").addEventListener("click", () => {
 });
 
 /* ---------- Unduh CSV ---------- */
-async function downloadCSV(filename, rows) {
-  const csv = "﻿" + rows.map(r => r.map(v => {
+let pendingExport = null;
+function isIOSDevice() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+function showExportPanel(filename, csv, blob) {
+  if (pendingExport && pendingExport.url) URL.revokeObjectURL(pendingExport.url);
+  const viewBlob = new Blob([csv], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(viewBlob);
+  const file = typeof File !== "undefined" ? new File([blob], filename, { type: "text/csv" }) : null;
+  pendingExport = { filename, csv, blob, file, url };
+  $("exportFilename").textContent = filename;
+  $("exportPreview").value = csv.replace(/^\ufeff/, "");
+  $("exportStatus").textContent = "";
+  const link = $("exportOpenLink");
+  link.href = url;
+  link.download = filename;
+  $("exportOverlay").hidden = false;
+}
+$("exportClose").addEventListener("click", () => { $("exportOverlay").hidden = true; });
+$("exportOverlay").addEventListener("click", e => {
+  if (e.target === $("exportOverlay")) $("exportOverlay").hidden = true;
+});
+$("exportShareBtn").addEventListener("click", async () => {
+  if (!pendingExport) return;
+  const status = $("exportStatus");
+  const file = pendingExport.file;
+  if (!file || !navigator.share || !navigator.canShare || !navigator.canShare({ files: [file] })) {
+    status.textContent = "Menu simpan/bagikan file tidak tersedia di browser ini. Pakai Buka CSV, lalu tombol bagikan Safari dan Simpan ke File, atau Salin Isi CSV.";
+    return;
+  }
+  try {
+    await navigator.share({ files: [file] });
+    status.textContent = "Menu simpan/bagikan sudah dibuka. Pilih Simpan ke File untuk menyimpan CSV.";
+  } catch (err) {
+    if (err && err.name === "AbortError") {
+      status.textContent = "Penyimpanan dibatalkan. File masih bisa dibuka atau disalin dari panel ini.";
+    } else {
+      status.textContent = "Menu simpan/bagikan gagal dibuka. Pakai Buka CSV, lalu tombol bagikan Safari dan Simpan ke File, atau Salin Isi CSV.";
+    }
+  }
+});
+$("exportCopyBtn").addEventListener("click", async () => {
+  if (!pendingExport) return;
+  const status = $("exportStatus");
+  const text = pendingExport.csv.replace(/^\ufeff/, "");
+  try {
+    await navigator.clipboard.writeText(text);
+    status.textContent = "Isi CSV sudah disalin. Tempel ke aplikasi catatan, email, atau spreadsheet.";
+  } catch (err) {
+    const area = $("exportPreview");
+    area.focus();
+    area.select();
+    const copied = document.execCommand && document.execCommand("copy");
+    status.textContent = copied
+      ? "Isi CSV sudah disalin. Tempel ke aplikasi catatan, email, atau spreadsheet."
+      : "Isi CSV sudah dipilih. Tekan lama lalu pilih Salin.";
+  }
+});
+function downloadCSV(filename, rows) {
+  const csv = "\ufeff" + rows.map(r => r.map(v => {
     const s = v == null ? "" : String(v);
     return /[";\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }).join(";")).join("\r\n");
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-  const file = typeof File !== "undefined" ? new File([blob], filename, { type: blob.type }) : null;
-  if (file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file], title: filename });
-      return;
-    } catch (err) {
-      if (err && err.name === "AbortError") return;
-    }
+  if (isIOSDevice()) {
+    showExportPanel(filename, csv, blob);
+    return;
   }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -792,7 +846,7 @@ $("exportBtn").addEventListener("click", () => {
   }
   if (rows.length === 1) { notice("Belum ada temuan berpenanda untuk diunduh. Impor file dulu.", true); return; }
   downloadCSV("kertas-kerja-temuan-audit-bulog.csv", rows);
-  notice(`Kertas kerja temuan diunduh: ${rows.length - 1} baris berpenanda.`);
+  if (!isIOSDevice()) notice(`Kertas kerja temuan diunduh: ${rows.length - 1} baris berpenanda.`);
 });
 $("exportKertasBtn").addEventListener("click", () => {
   if (!state.kertas.length) { notice("Kertas kerja masih kosong.", true); return; }

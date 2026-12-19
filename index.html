@@ -108,6 +108,24 @@
   </div>
 </div>
 
+<div id="exportOverlay" class="overlay" hidden>
+  <div class="drawer export-drawer" role="dialog" aria-modal="true" aria-labelledby="exportTitle">
+    <button class="close" id="exportClose" type="button" aria-label="Tutup">✕</button>
+    <h2 id="exportTitle">Simpan File CSV</h2>
+    <p class="hint">Di iPhone, unduhan CSV dari browser sering gagal. Pakai tombol simpan/bagikan, lalu pilih <strong>Simpan ke File</strong>. Kalau menu itu tidak muncul, buka CSV atau salin isinya.</p>
+    <p><strong id="exportFilename"></strong></p>
+    <div class="export-actions">
+      <button class="btn primary" id="exportShareBtn" type="button">Simpan / Bagikan CSV</button>
+      <a class="btn" id="exportOpenLink" href="#" target="_blank" rel="noopener">Buka CSV</a>
+      <button class="btn" id="exportCopyBtn" type="button">Salin Isi CSV</button>
+    </div>
+    <p class="hint" id="exportStatus"></p>
+    <label class="export-preview-label">Isi CSV
+      <textarea id="exportPreview" rows="10" readonly></textarea>
+    </label>
+  </div>
+</div>
+
 <footer>
   <p>Aplikasi Audit Bulog — berjalan penuh di browser. Data impor, review, dan kertas kerja tersimpan
   di penyimpanan lokal browser ini dan tidak dikirim ke server mana pun.</p>

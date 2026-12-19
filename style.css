@@ -100,6 +100,12 @@ td.neg{color:var(--warn);font-weight:700}
 .review{border-top:1px solid var(--line);padding-top:16px;display:flex;flex-direction:column;gap:12px}
 .review label{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600;color:var(--muted)}
 .review select,.review textarea{padding:9px 10px;border:1px solid var(--line);border-radius:8px;font-size:16px;font-family:inherit;color:var(--ink);min-height:44px}
+.export-drawer{width:min(560px,100%)}
+.export-actions{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.export-actions .btn{text-decoration:none}
+.export-preview-label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;color:var(--muted)}
+.export-preview-label textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;
+  font-size:13px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink);background:var(--surface)}
 footer{padding:0 20px 28px;color:var(--muted);font-size:13px}
 @media(max-width:640px){
   .topbar,main{padding-left:12px;padding-right:12px}
