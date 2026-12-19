@@ -17,8 +17,9 @@
     </div>
   </div>
   <div class="actions">
-    <label class="btn primary" for="fileInput">⬆ Impor Excel</label>
-    <input id="fileInput" type="file" accept=".xlsx" multiple hidden>
+    <label class="btn primary filepick">⬆ Impor Excel
+      <input class="fileInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/octet-stream" multiple>
+    </label>
     <button class="btn" id="exportBtn" type="button">⬇ Unduh Temuan CSV</button>
     <button class="btn danger-ghost" id="clearBtn" type="button">Hapus Data</button>
   </div>
@@ -40,7 +41,9 @@
       <p>Impor file ekspor <strong>PENJUALAN.xlsx</strong> dan/atau <strong>PENGADAAN.xlsx</strong> dari sistem.
       Jenis file dikenali otomatis dari judul kolomnya. File tidak diunggah ke mana pun —
       dibaca, diperiksa, dan disimpan hanya di browser komputer ini.</p>
-      <label class="btn primary big" for="fileInput">⬆ Impor File Excel</label>
+      <label class="btn primary big filepick">⬆ Impor File Excel
+        <input class="fileInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/octet-stream" multiple>
+      </label>
     </div>
     <div id="summaryContent" hidden>
       <div class="cards" id="summaryCards"></div>

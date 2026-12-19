@@ -43,6 +43,9 @@ async function entryText(entry) {
   let raw;
   if (entry.method === 0) raw = entry.data;
   else if (entry.method === 8) {
+    if (typeof DecompressionStream === "undefined" || !Blob.prototype.stream) {
+      throw new Error("Browser ini belum mendukung pembaca Excel. Di iPhone, perbarui iOS ke 16.4 atau lebih baru, atau impor dari komputer.");
+    }
     const stream = new Blob([entry.data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
     raw = new Uint8Array(await new Response(stream).arrayBuffer());
   } else throw new Error("Metode kompresi Excel tidak didukung.");
@@ -240,42 +243,89 @@ function flagProcurement(records) {
 
 /* ---------- Penyimpanan lokal (IndexedDB) ---------- */
 const DB_NAME = "audit-bulog";
+let dbPromise = null;
+let dbUnavailable = false;
 function openDB() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
+  if (dbUnavailable) return Promise.reject(new Error("IndexedDB tidak tersedia"));
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = err => {
+      if (settled) return;
+      settled = true;
+      dbUnavailable = true;
+      dbPromise = null;
+      reject(err || new Error("IndexedDB tidak tersedia"));
+    };
+    const timer = setTimeout(() => fail(new Error("IndexedDB terlalu lama merespons")), 2500);
+    let req;
+    try { req = indexedDB.open(DB_NAME, 1); } catch (err) { clearTimeout(timer); fail(err); return; }
     req.onupgradeneeded = () => {
       const db = req.result;
-      db.createObjectStore("kv");
+      if (!db.objectStoreNames.contains("kv")) db.createObjectStore("kv");
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(req.result);
+    };
+    req.onerror = () => { clearTimeout(timer); fail(req.error); };
+    req.onblocked = () => { clearTimeout(timer); fail(new Error("IndexedDB terblokir")); };
   });
+  return dbPromise;
+}
+function localGet(key) {
+  try {
+    const raw = localStorage.getItem(DB_NAME + ":" + key);
+    return raw == null ? undefined : JSON.parse(raw);
+  } catch (e) { return undefined; }
+}
+function localSet(key, value) {
+  localStorage.setItem(DB_NAME + ":" + key, JSON.stringify(value));
 }
 async function kvGet(key) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const req = db.transaction("kv").objectStore("kv").get(key);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+  try {
+    const db = await openDB();
+    return await new Promise((resolve, reject) => {
+      const req = db.transaction("kv").objectStore("kv").get(key);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  } catch (e) {
+    return localGet(key);
+  }
 }
 async function kvSet(key, value) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction("kv", "readwrite");
-    tx.objectStore("kv").put(value, key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  try {
+    const db = await openDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("kv", "readwrite");
+      tx.objectStore("kv").put(value, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error("Penyimpanan dibatalkan"));
+    });
+    return true;
+  } catch (e) {
+    localSet(key, value);
+    return false;
+  }
 }
 async function kvClear() {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction("kv", "readwrite");
-    tx.objectStore("kv").clear();
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  try {
+    const db = await openDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("kv", "readwrite");
+      tx.objectStore("kv").clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error("Penyimpanan dibatalkan"));
+    });
+  } catch (e) { /* lanjut bersihkan cadangan lokal */ }
+  try {
+    ["penjualan", "pengadaan", "reviews", "kertas"].forEach(key => localStorage.removeItem(DB_NAME + ":" + key));
+  } catch (e) { /* abaikan */ }
 }
 
 /* ---------- Util tampilan ---------- */
@@ -323,32 +373,35 @@ function switchTab(name) {
 }
 
 /* ---------- Impor ---------- */
-$("fileInput").addEventListener("change", async e => {
-  const files = [...e.target.files];
-  e.target.value = "";
-  for (const file of files) {
-    try {
-      const rows = await readXlsx(await file.arrayBuffer());
-      const { headers, records } = rowsToObjects(rows);
-      const type = detectType(headers);
-      if (!type) { notice(`File ${file.name} tidak dikenali. Pastikan file ekspor penjualan atau pengadaan dari sistem.`, true); continue; }
-      if (type === "penjualan") state.penjualan = flagSales(records);
-      else state.pengadaan = flagProcurement(records);
-      await kvSet(type, type === "penjualan" ? state.penjualan : state.pengadaan);
-      const data = type === "penjualan" ? state.penjualan : state.pengadaan;
-      const flagged = data.filter(r => r._flags.length).length;
-      notice(`${file.name} terimpor: ${fmtNum(data.length)} baris ${type}, ${fmtNum(flagged)} baris berpenanda.`);
-    } catch (err) {
-      notice(`Gagal membaca ${file.name}: ${err.message}`, true);
+document.querySelectorAll(".fileInput").forEach(input => {
+  input.addEventListener("change", async e => {
+    const files = [...e.target.files];
+    e.target.value = "";
+    for (const file of files) {
+      try {
+        const rows = await readXlsx(await file.arrayBuffer());
+        const { headers, records } = rowsToObjects(rows);
+        const type = detectType(headers);
+        if (!type) { notice(`File ${file.name} tidak dikenali. Pastikan file ekspor penjualan atau pengadaan dari sistem.`, true); continue; }
+        if (type === "penjualan") state.penjualan = flagSales(records);
+        else state.pengadaan = flagProcurement(records);
+        renderAll();
+        const data = type === "penjualan" ? state.penjualan : state.pengadaan;
+        const flagged = data.filter(r => r._flags.length).length;
+        notice(`${file.name} terimpor: ${fmtNum(data.length)} baris ${type}, ${fmtNum(flagged)} baris berpenanda.`);
+        kvSet(type, data).catch(() => notice("Data tampil, tetapi browser tidak mengizinkan penyimpanan lokal. Jangan tutup halaman sebelum selesai.", true));
+      } catch (err) {
+        notice(`Gagal membaca ${file.name}: ${err.message}`, true);
+      }
     }
-  }
-  renderAll();
+    renderAll();
+  });
 });
 $("clearBtn").addEventListener("click", async () => {
   if (!confirm("Hapus semua data impor, review, dan kertas kerja dari browser ini?")) return;
-  await kvClear();
   state.penjualan = []; state.pengadaan = []; state.reviews = {}; state.kertas = [];
   renderAll();
+  await kvClear();
   notice("Semua data lokal sudah dihapus.");
 });
 
@@ -576,10 +629,10 @@ $("reviewSave").addEventListener("click", async () => {
   if (!state.detail) return;
   const { type, key } = state.detail;
   state.reviews[key] = { status: $("reviewStatus").value, note: $("reviewNote").value.trim(), type };
-  await kvSet("reviews", state.reviews);
   $("reviewSaved").textContent = "Tersimpan di browser ini.";
   renderSummary();
   renderTable(type);
+  kvSet("reviews", state.reviews).catch(() => { $("reviewSaved").textContent = "Review tampil, tetapi penyimpanan lokal diblokir browser."; });
 });
 
 /* ---------- Kertas kerja manual ---------- */
@@ -597,7 +650,19 @@ const CONTOH = [
   ["Timbangan dan peralatan gudang", "Aset", "unit", 12, 11, "Perlu tindak lanjut", "Gudang Palopo", "", "Satu timbangan rusak belum dilaporkan"],
   ["Piutang mitra", "Piutang", "Rp", 120000000, 118500000, "Perlu tindak lanjut", "", "", "Perlu konfirmasi ke mitra"],
 ];
-async function saveKertas() { await kvSet("kertas", state.kertas); }
+function saveKertas() {
+  kvSet("kertas", state.kertas).catch(() => {
+    notice("Baris tampil, tetapi browser tidak mengizinkan penyimpanan lokal. Jangan tutup halaman sebelum selesai.", true);
+  });
+}
+function parseInputNumber(v) {
+  const clean = String(v || "").trim().replace(/\s/g, "");
+  if (!clean) return 0;
+  const normalized = clean.includes(",")
+    ? clean.replace(/\./g, "").replace(",", ".")
+    : clean;
+  return Number(normalized) || 0;
+}
 function renderKertas() {
   const head = ["Item / Akun", "Kategori", "Satuan", "Menurut Catatan", "Hasil Pemeriksaan", "Selisih", "Status", "Lokasi / Gudang", "No. Dokumen", "Catatan", ""];
   let html = "<thead><tr>" + head.map(h => `<th>${h}</th>`).join("") + "</tr></thead><tbody>";
@@ -607,20 +672,24 @@ function renderKertas() {
   }
   state.kertas.forEach((r, i) => {
     const selisih = (Number(r.hasil) || 0) - (Number(r.catatanNilai) || 0);
-    const sel = (field, options) => `<select data-i="${i}" data-field="${field}">` +
+    const sel = (field, options) => `<select data-i="${i}" data-field="${field}" aria-label="${field}">` +
       options.map(o => `<option ${r[field] === o ? "selected" : ""}>${o}</option>`).join("") + "</select>";
+    const text = (field, placeholder) =>
+      `<input type="text" data-i="${i}" data-field="${field}" value="${esc(r[field] ?? "")}" placeholder="${placeholder}" autocomplete="off">`;
+    const number = field =>
+      `<input type="text" inputmode="decimal" data-i="${i}" data-field="${field}" value="${esc(r[field] ?? 0)}" autocomplete="off">`;
     html += `<tr>
-      <td contenteditable data-i="${i}" data-field="item">${esc(r.item)}</td>
+      <td>${text("item", "Nama item")}</td>
       <td>${sel("kategori", KATEGORI)}</td>
       <td>${sel("satuan", SATUAN)}</td>
-      <td contenteditable class="num" data-i="${i}" data-field="catatanNilai">${esc(r.catatanNilai)}</td>
-      <td contenteditable class="num" data-i="${i}" data-field="hasil">${esc(r.hasil)}</td>
-      <td class="num ${selisih !== 0 ? "neg" : ""}">${fmtNum(selisih)}</td>
+      <td class="num">${number("catatanNilai")}</td>
+      <td class="num">${number("hasil")}</td>
+      <td class="num ${selisih !== 0 ? "neg" : ""}" data-selisih="${i}">${fmtNum(selisih)}</td>
       <td>${sel("status", ["Sesuai", "Temuan", "Perlu tindak lanjut"])}</td>
-      <td contenteditable data-i="${i}" data-field="lokasi">${esc(r.lokasi)}</td>
-      <td contenteditable data-i="${i}" data-field="dokumen">${esc(r.dokumen)}</td>
-      <td contenteditable data-i="${i}" data-field="catatan">${esc(r.catatan)}</td>
-      <td><button class="del" data-del="${i}" title="Hapus baris" type="button">✕</button></td>
+      <td>${text("lokasi", "Lokasi")}</td>
+      <td>${text("dokumen", "No. dokumen")}</td>
+      <td>${text("catatan", "Catatan")}</td>
+      <td><button class="del" data-del="${i}" title="Hapus baris" aria-label="Hapus baris" type="button">✕</button></td>
     </tr>`;
   });
   html += "</tbody>";
@@ -628,55 +697,81 @@ function renderKertas() {
   const berselisih = state.kertas.filter(r => (Number(r.hasil) || 0) !== (Number(r.catatanNilai) || 0)).length;
   $("kertasSummary").textContent = state.kertas.length
     ? `${state.kertas.length} item, ${berselisih} berselisih` : "";
-  $("tableKertas").querySelectorAll("[contenteditable]").forEach(td => {
-    td.addEventListener("blur", async () => {
-      const r = state.kertas[Number(td.dataset.i)];
-      const field = td.dataset.field;
-      let v = td.textContent.trim();
-      if (field === "catatanNilai" || field === "hasil") v = Number(v.replace(/\./g, "").replace(",", ".")) || 0;
-      r[field] = v;
-      await saveKertas();
-      renderKertas();
-    });
+  $("tableKertas").querySelectorAll("input[data-field]").forEach(input => {
+    const update = renderAfter => {
+      const r = state.kertas[Number(input.dataset.i)];
+      if (!r) return;
+      const field = input.dataset.field;
+      r[field] = field === "catatanNilai" || field === "hasil"
+        ? parseInputNumber(input.value)
+        : input.value;
+      const selisih = (Number(r.hasil) || 0) - (Number(r.catatanNilai) || 0);
+      const cell = $("tableKertas").querySelector(`[data-selisih="${input.dataset.i}"]`);
+      if (cell) {
+        cell.textContent = fmtNum(selisih);
+        cell.classList.toggle("neg", selisih !== 0);
+      }
+      saveKertas();
+      if (renderAfter) renderKertas();
+    };
+    input.addEventListener("input", () => update(false));
+    input.addEventListener("change", () => update(true));
   });
   $("tableKertas").querySelectorAll("select").forEach(selEl => {
-    selEl.addEventListener("change", async () => {
+    selEl.addEventListener("change", () => {
       state.kertas[Number(selEl.dataset.i)][selEl.dataset.field] = selEl.value;
-      await saveKertas();
+      saveKertas();
     });
   });
   $("tableKertas").querySelectorAll("[data-del]").forEach(btn => {
-    btn.addEventListener("click", async () => {
+    btn.addEventListener("click", () => {
       state.kertas.splice(Number(btn.dataset.del), 1);
-      await saveKertas();
       renderKertas();
+      saveKertas();
     });
   });
 }
-$("addRowBtn").addEventListener("click", async () => {
+$("addRowBtn").addEventListener("click", () => {
   state.kertas.push({ item: "", kategori: "Persediaan", satuan: "ton", catatanNilai: 0, hasil: 0, status: "Sesuai", lokasi: "", dokumen: "", catatan: "" });
-  await saveKertas();
   renderKertas();
+  const input = $("tableKertas").querySelector(`input[data-i="${state.kertas.length - 1}"][data-field="item"]`);
+  if (input) {
+    input.scrollIntoView({ block: "center", inline: "nearest" });
+    input.focus();
+  }
+  saveKertas();
 });
-$("seedBtn").addEventListener("click", async () => {
+$("seedBtn").addEventListener("click", () => {
   if (state.kertas.length && !confirm("Ganti isi kertas kerja dengan contoh Bulog?")) return;
   state.kertas = CONTOH.map(([item, kategori, satuan, catatanNilai, hasil, status, lokasi, dokumen, catatan]) =>
     ({ item, kategori, satuan, catatanNilai, hasil, status, lokasi, dokumen, catatan }));
-  await saveKertas();
   renderKertas();
+  saveKertas();
 });
 
 /* ---------- Unduh CSV ---------- */
-function downloadCSV(filename, rows) {
+async function downloadCSV(filename, rows) {
   const csv = "﻿" + rows.map(r => r.map(v => {
     const s = v == null ? "" : String(v);
     return /[";\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }).join(";")).join("\r\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const file = typeof File !== "undefined" ? new File([blob], filename, { type: blob.type }) : null;
+  if (file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: filename });
+      return;
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
+  }
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.href = URL.createObjectURL(blob);
   a.download = filename;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(a.href);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 $("exportBtn").addEventListener("click", () => {
   const rows = [["Jenis", "Penanda", "Jurnal Kosong", "Status Review", "Catatan Auditor", "Dokumen", "Pihak", "Gudang/Lokasi", "Tanggal", "Produk/Komoditi", "Kuantum", "Harga", "Nominal"]];
